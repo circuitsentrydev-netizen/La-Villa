@@ -1,5 +1,13 @@
 import { Request, Response } from "express";
-import { HotelService,CreateAccommodationDTO,CreateRoomInventoryDTO,} from "../services/hotelService";
+import {
+  HotelService,
+  CreateAccommodationDTO,
+  CreateRoomInventoryDTO,
+} from "../services/hotelService";
+import {
+  deleteStoredImages,
+  isLegacyLocalUpload,
+} from "../services/imageStorageService";
 
 const hotelService = new HotelService();
 
@@ -9,10 +17,7 @@ const idFrom = (req: Request): string =>
 const isDuplicateAccommodationName = (error: unknown): boolean => {
   if (!error || typeof error !== "object") return false;
 
-  const dbError = error as {
-    code?: string;
-    constraint?: string;
-  };
+  const dbError = error as { code?: string; constraint?: string };
 
   return (
     dbError.code === "23505" &&
@@ -20,10 +25,6 @@ const isDuplicateAccommodationName = (error: unknown): boolean => {
   );
 };
 
-/**
- * Converts arrays, JSON arrays, PostgreSQL array strings,
- * and comma-separated strings into normal string arrays.
- */
 const parseArray = (value: unknown): string[] => {
   if (Array.isArray(value)) {
     return value
@@ -32,17 +33,13 @@ const parseArray = (value: unknown): string[] => {
       .filter(Boolean);
   }
 
-  if (typeof value !== "string" || !value.trim()) {
-    return [];
-  }
+  if (typeof value !== "string" || !value.trim()) return [];
 
   const input = value.trim();
 
-  // JSON array, for example: ["Pool", "Wi-Fi"]
   if (input.startsWith("[")) {
     try {
       const parsed: unknown = JSON.parse(input);
-
       if (Array.isArray(parsed)) {
         return parsed
           .filter((item) => item != null)
@@ -50,14 +47,12 @@ const parseArray = (value: unknown): string[] => {
           .filter(Boolean);
       }
     } catch {
-      // Continue checking other formats.
+      // Continue with PostgreSQL/plain-text formats.
     }
   }
 
-  // PostgreSQL array string, for example: {"Pool","Wi-Fi"}
   if (input.startsWith("{") && input.endsWith("}")) {
     const inner = input.slice(1, -1).trim();
-
     if (!inner) return [];
 
     return inner
@@ -66,22 +61,18 @@ const parseArray = (value: unknown): string[] => {
       .filter(Boolean);
   }
 
-  // Single value or comma-separated values.
-  return input
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+  return input.split(",").map((item) => item.trim()).filter(Boolean);
 };
 
-const imagePaths = (req: Request): string[] =>
-  ((req.files as Express.Multer.File[] | undefined) ?? []).map(
-    (file) => `/uploads/${file.filename}`
-  );
+const uploadedImageUrls = (req: Request): string[] =>
+  ((req.files as Express.Multer.File[] | undefined) ?? [])
+    .map((file) => file.filename)
+    .filter((filename): filename is string => Boolean(filename));
 
 const existingImages = (value: unknown): string[] => {
   if (Array.isArray(value)) {
     return value
-      .filter((item) => typeof item === "string")
+      .filter((item): item is string => typeof item === "string")
       .map((item) => item.trim())
       .filter(Boolean);
   }
@@ -118,11 +109,7 @@ function buildDTO(
     throw new Error("Price per night must be greater than zero.");
   }
 
-  if (
-    !Number.isFinite(starRating) ||
-    starRating < 1 ||
-    starRating > 5
-  ) {
+  if (!Number.isFinite(starRating) || starRating < 1 || starRating > 5) {
     throw new Error("Star rating must be between 1 and 5.");
   }
 
@@ -132,9 +119,7 @@ function buildDTO(
 
   const numberOrNull = (value: unknown): number | null => {
     if (value === "" || value == null) return null;
-
     const number = Number(value);
-
     return Number.isFinite(number) ? number : null;
   };
 
@@ -160,7 +145,6 @@ const handleError = (
   status = 500
 ): void => {
   console.error(fallback, error);
-
   res.status(status).json({
     message: error instanceof Error ? error.message : fallback,
   });
@@ -171,23 +155,14 @@ export async function getAllAccommodations(
   res: Response
 ): Promise<void> {
   try {
-    const accommodations =
-      await hotelService.getFilteredAccommodations(
-        typeof req.query.search === "string"
-          ? req.query.search
-          : undefined,
-        typeof req.query.status === "string"
-          ? req.query.status
-          : undefined
-      );
+    const accommodations = await hotelService.getFilteredAccommodations(
+      typeof req.query.search === "string" ? req.query.search : undefined,
+      typeof req.query.status === "string" ? req.query.status : undefined
+    );
 
     res.status(200).json({ accommodations });
   } catch (error) {
-    handleError(
-      res,
-      error,
-      "Failed to load accommodations."
-    );
+    handleError(res, error, "Failed to load accommodations.");
   }
 }
 
@@ -196,23 +171,16 @@ export async function getAccommodationById(
   res: Response
 ): Promise<void> {
   try {
-    const accommodation =
-      await hotelService.getAccommodationById(idFrom(req));
+    const accommodation = await hotelService.getAccommodationById(idFrom(req));
 
     if (!accommodation) {
-      res.status(404).json({
-        message: "Accommodation not found.",
-      });
+      res.status(404).json({ message: "Accommodation not found." });
       return;
     }
 
     res.status(200).json({ accommodation });
   } catch (error) {
-    handleError(
-      res,
-      error,
-      "Failed to load accommodation."
-    );
+    handleError(res, error, "Failed to load accommodation.");
   }
 }
 
@@ -220,19 +188,20 @@ export async function createAccommodation(
   req: Request,
   res: Response
 ): Promise<void> {
+  const uploadedImages = uploadedImageUrls(req);
+
   try {
     const body = (req.body ?? {}) as Record<string, unknown>;
-
-    const dto = buildDTO(body, imagePaths(req));
-
-    const accommodation =
-      await hotelService.insertAccommodation(dto);
+    const dto = buildDTO(body, uploadedImages);
+    const accommodation = await hotelService.insertAccommodation(dto);
 
     res.status(201).json({
       message: "Accommodation created successfully.",
       accommodation,
     });
   } catch (error) {
+    await deleteStoredImages(uploadedImages);
+
     if (isDuplicateAccommodationName(error)) {
       res.status(409).json({
         message:
@@ -242,20 +211,11 @@ export async function createAccommodation(
     }
 
     if (isValidationError(error)) {
-      handleError(
-        res,
-        error,
-        "Failed to create accommodation.",
-        400
-      );
+      handleError(res, error, "Failed to create accommodation.", 400);
       return;
     }
 
-    handleError(
-      res,
-      error,
-      "Failed to create accommodation."
-    );
+    handleError(res, error, "Failed to create accommodation.");
   }
 }
 
@@ -263,91 +223,65 @@ export async function updateAccommodation(
   req: Request,
   res: Response
 ): Promise<void> {
+  const uploadedImages = uploadedImageUrls(req);
+
   try {
     const id = idFrom(req);
-
     const body = (req.body ?? {}) as Record<string, unknown>;
-
-    const existing =
-      await hotelService.getAccommodationById(id);
+    const existing = await hotelService.getAccommodationById(id);
 
     if (!existing) {
-      res.status(404).json({
-        message: "Accommodation not found.",
-      });
+      res.status(404).json({ message: "Accommodation not found." });
+      await deleteStoredImages(uploadedImages);
       return;
     }
 
-    const oldImages = existingImages(existing.images);
-    const uploadedImages = imagePaths(req);
+    // Drop legacy local-disk paths automatically. Those files were stored on
+    // the Render instance and are not recoverable after an instance reset.
+    const oldImages = existingImages(existing.images).filter(
+      (image) => !isLegacyLocalUpload(image)
+    );
 
     let finalImages: string[];
 
-    /*
-     * If existingImages is supplied by the frontend,
-     * it represents the existing photos the admin wants to keep.
-     *
-     * An empty array means remove all existing photos.
-     * Newly uploaded photos are added to the retained photos.
-     */
-    if (
-      Object.prototype.hasOwnProperty.call(
-        body,
-        "existingImages"
-      )
-    ) {
+    if (Object.prototype.hasOwnProperty.call(body, "existingImages")) {
       const requestedImages = parseArray(body.existingImages);
-
-      // Only allow existing paths belonging to this accommodation.
       const retainedImages = requestedImages.filter((image) =>
         oldImages.includes(image)
       );
 
-      finalImages = [
-        ...new Set([
-          ...retainedImages,
-          ...uploadedImages,
-        ]),
-      ];
+      finalImages = [...new Set([...retainedImages, ...uploadedImages])];
     } else {
-      /*
-       * Backward compatibility:
-       * Older frontend versions do not send existingImages.
-       *
-       * In that case, preserve the old images and append
-       * any newly uploaded images.
-       */
       const imagesToRemove = parseArray(body.removeImages);
-
       const retainedImages = oldImages.filter(
         (image) => !imagesToRemove.includes(image)
       );
 
-      finalImages = [
-        ...new Set([
-          ...retainedImages,
-          ...uploadedImages,
-        ]),
-      ];
+      finalImages = [...new Set([...retainedImages, ...uploadedImages])];
     }
 
     const dto = buildDTO(body, finalImages);
-
-    const accommodation =
-      await hotelService.updateAccommodation(id, dto);
+    const accommodation = await hotelService.updateAccommodation(id, dto);
 
     if (!accommodation) {
-      res.status(404).json({
-        message: "Accommodation not found.",
-      });
+      await deleteStoredImages(uploadedImages);
+      res.status(404).json({ message: "Accommodation not found." });
       return;
     }
+
+    // Remove cloud objects only after the database has successfully saved
+    // the replacement image list.
+    await deleteStoredImages(
+      oldImages.filter((image) => !finalImages.includes(image))
+    );
 
     res.status(200).json({
       message: "Accommodation updated successfully.",
       accommodation,
     });
   } catch (error) {
+    await deleteStoredImages(uploadedImages);
+
     if (isDuplicateAccommodationName(error)) {
       res.status(409).json({
         message:
@@ -357,20 +291,11 @@ export async function updateAccommodation(
     }
 
     if (isValidationError(error)) {
-      handleError(
-        res,
-        error,
-        "Failed to update accommodation.",
-        400
-      );
+      handleError(res, error, "Failed to update accommodation.", 400);
       return;
     }
 
-    handleError(
-      res,
-      error,
-      "Failed to update accommodation."
-    );
+    handleError(res, error, "Failed to update accommodation.");
   }
 }
 
@@ -379,26 +304,24 @@ export async function deleteAccommodation(
   res: Response
 ): Promise<void> {
   try {
-    const deleted =
-      await hotelService.deleteAccommodation(idFrom(req));
+    const id = idFrom(req);
+    const existing = await hotelService.getAccommodationById(id);
+    const deleted = await hotelService.deleteAccommodation(id);
 
     if (!deleted) {
-      res.status(404).json({
-        message: "Accommodation not found.",
-      });
+      res.status(404).json({ message: "Accommodation not found." });
       return;
+    }
+
+    if (existing) {
+      await deleteStoredImages(existingImages(existing.images));
     }
 
     res.status(200).json({
       message: "Accommodation deleted successfully.",
     });
   } catch (error) {
-    handleError(
-      res,
-      error,
-      "Failed to delete accommodation.",
-      409
-    );
+    handleError(res, error, "Failed to delete accommodation.", 409);
   }
 }
 
@@ -408,24 +331,17 @@ export async function addRoomInventory(
 ): Promise<void> {
   try {
     const id = idFrom(req);
-
-    const { roomTypeName, totalCapacity, nightlyRate } =
-      req.body;
-
+    const { roomTypeName, totalCapacity, nightlyRate } = req.body;
     const capacity = Number(totalCapacity);
     const rate = Number(nightlyRate);
 
     if (!(await hotelService.getAccommodationById(id))) {
-      res.status(404).json({
-        message: "Accommodation not found.",
-      });
+      res.status(404).json({ message: "Accommodation not found." });
       return;
     }
 
     if (!String(roomTypeName ?? "").trim()) {
-      res.status(400).json({
-        message: "Room type name is required.",
-      });
+      res.status(400).json({ message: "Room type name is required." });
       return;
     }
 
@@ -452,11 +368,7 @@ export async function addRoomInventory(
       room,
     });
   } catch (error) {
-    handleError(
-      res,
-      error,
-      "Failed to add room inventory."
-    );
+    handleError(res, error, "Failed to add room inventory.");
   }
 }
 
@@ -465,16 +377,10 @@ export async function getRoomInventory(
   res: Response
 ): Promise<void> {
   try {
-    const rooms =
-      await hotelService.getRoomInventory(idFrom(req));
-
+    const rooms = await hotelService.getRoomInventory(idFrom(req));
     res.status(200).json({ rooms });
   } catch (error) {
-    handleError(
-      res,
-      error,
-      "Failed to load room inventory."
-    );
+    handleError(res, error, "Failed to load room inventory.");
   }
 }
 
@@ -483,15 +389,9 @@ export async function getDashboardSnapshot(
   res: Response
 ): Promise<void> {
   try {
-    const snapshot =
-      await hotelService.computeDashboardSnapshot();
-
+    const snapshot = await hotelService.computeDashboardSnapshot();
     res.status(200).json({ snapshot });
   } catch (error) {
-    handleError(
-      res,
-      error,
-      "Failed to load dashboard summary."
-    );
+    handleError(res, error, "Failed to load dashboard summary.");
   }
 }
