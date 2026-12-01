@@ -193,6 +193,22 @@ The backend requires its own environment configuration for services such as:
 
 The actual variable names should match those defined in the backend configuration.
 
+### Persistent accommodation image storage
+
+Accommodation photos must not be written to the backend's local `uploads/` directory. Render instances can restart or be replaced, so local files are not durable.
+
+The backend now uploads admin-selected images to a **public Vercel Blob store** and saves the returned permanent URLs in the existing Neon `accommodations.images` column.
+
+Add this secret to the **Render backend service** environment:
+
+```env
+BLOB_READ_WRITE_TOKEN=your_vercel_blob_read_write_token
+```
+
+Create a public Blob store in the Vercel team that owns La Villa, copy its read/write token into Render, and redeploy the backend. Do not expose this secret in a `VITE_*` frontend variable.
+
+Existing `/uploads/*` paths are treated as legacy local files. If those original files have already disappeared from Render, they cannot be recovered from the database; upload replacement photos from the admin dashboard.
+
 **Security reminder:** Never commit `.env` files, database credentials, payment secret keys or private API credentials to GitHub.
 
 ## Payment Processing
