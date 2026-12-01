@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { API_BASE_URL } from "../config/api";
 import { getImageUrl } from "../utils/imageUrl";
+import { getFallbackStayImage } from "../utils/imageFallback";
 import "./AccommodationDetails.css";
 
 interface Room {
@@ -617,6 +618,10 @@ const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURICompo
 const directionsUrl= `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
   locationQuery
 )}`;
+  const fallbackImage = getFallbackStayImage(stay.id);
+  const availableImages = stay.images.map((image) => getImageUrl(image)).filter(Boolean);
+  const galleryImages = availableImages.length > 0 ? availableImages : [fallbackImage];
+
   return (
     <main className="stay-details">
       <Link to="/discover" className="stay-back-link">
@@ -666,27 +671,23 @@ const directionsUrl= `https://www.google.com/maps/dir/?api=1&destination=${encod
       </header>
 
       <section className="stay-gallery stay-panel" aria-label="Accommodation photos">
-        {stay.images.length > 0 ? (
-          <div className="stay-gallery-grid">
-            {stay.images.map((image, index) => {
-              const url = getImageUrl(image);
-
-              return url ? (
-                <img
-                  key={`${image}-${index}`}
-                  src={url}
-                  alt={`${stay.name} photo ${index + 1}`}
-                  loading={index === 0 ? "eager" : "lazy"}
-                />
-              ) : null;
-            })}
-          </div>
-        ) : (
-          <div className="stay-gallery-empty">
-            <span aria-hidden="true">⌂</span>
-            <p>No photos have been added yet.</p>
-          </div>
-        )}
+        <div className="stay-gallery-grid">
+          {galleryImages.map((url, index) => (
+            <img
+              key={`${url}-${index}`}
+              src={url}
+              alt={`${stay.name} photo ${index + 1}`}
+              loading={index === 0 ? "eager" : "lazy"}
+              onError={(event) => {
+                if (event.currentTarget.src !== fallbackImage) {
+                  event.currentTarget.src = fallbackImage;
+                } else {
+                  event.currentTarget.style.display = "none";
+                }
+              }}
+            />
+          ))}
+        </div>
       </section>
 
       <section className="stay-panel">
