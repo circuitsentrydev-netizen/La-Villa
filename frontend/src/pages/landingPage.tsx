@@ -2,6 +2,7 @@ import { useState, useEffect, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { API_BASE_URL } from '../config/api';
 import { getImageUrl } from '../utils/imageUrl';
+import { getFallbackStayImage } from '../utils/imageFallback';
 import { HeroVideo } from '../components/HeroVideo';
 import NotificationBell from '../components/NotificationBell';
 import './LandingPage.css';
@@ -565,7 +566,8 @@ export function LandingPage() {
           ) : (
             <div className="stay-grid">
               {displayedStays.map((stay) => {
-                const imageSrc = getFirstImage(stay.images);
+                const fallbackImage = getFallbackStayImage(stay.id);
+                const imageSrc = getFirstImage(stay.images) || fallbackImage;
 
                 return (
                   <article
@@ -589,7 +591,11 @@ export function LandingPage() {
                           alt={stay.accommodation}
                           loading="lazy"
                           onError={(event) => {
-                            event.currentTarget.style.display = 'none';
+                            if (event.currentTarget.src !== fallbackImage) {
+                              event.currentTarget.src = fallbackImage;
+                            } else {
+                              event.currentTarget.style.display = 'none';
+                            }
                           }}
                         />
                       ) : (
