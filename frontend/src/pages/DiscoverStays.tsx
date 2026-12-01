@@ -4,6 +4,7 @@ import type { CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import { API_BASE_URL } from "../config/api";
 import { getImageUrl } from "../utils/imageUrl";
+import { getFallbackStayImage } from "../utils/imageFallback";
 import NotificationBell from "../components/NotificationBell";
 
 interface Stay {
@@ -578,10 +579,11 @@ export function DiscoverStays() {
           >
             {stays.map((stay) => {
               const isFavorite = favoriteIds.includes(stay.id);
+              const fallbackImage = getFallbackStayImage(stay.id);
               const imageUrl =
-                stay.images.length > 0
+                (stay.images.length > 0
                   ? getImageUrl(stay.images[0]).trim()
-                  : "";
+                  : "") || fallbackImage;
               const shareDetails = getShareDetails(stay);
               const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(
                 shareDetails.fullText
@@ -639,11 +641,11 @@ export function DiscoverStays() {
                           display: "block",
                         }}
                         onError={(event) => {
-                          console.error(
-                            `Image failed to load for ${stay.accommodation}:`,
-                            imageUrl
-                          );
-                          event.currentTarget.style.display = "none";
+                          if (event.currentTarget.src !== fallbackImage) {
+                            event.currentTarget.src = fallbackImage;
+                          } else {
+                            event.currentTarget.style.display = "none";
+                          }
                         }}
                       />
                     )}
