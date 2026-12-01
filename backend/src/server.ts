@@ -10,6 +10,7 @@ import reservationRoute from "./routes/reservationRoute";
 import favoriteRoute from "./routes/favoriteRoute";
 import reviewRoute from "./routes/reviewRoute";
 import notificationRoute from "./routes/notificationRoute";
+import { testDbConnection } from "./config/database";
 
 dotenv.config();
 
@@ -79,11 +80,17 @@ app.use(
       message:
         error instanceof Error
           ? error.message
-          : "An unexpected server error occurred.",
+          : "An unexpected API error occurred.",
     });
   }
 );
 
-app.listen(PORT, () => {
-  console.log(`La Villa API running on port ${PORT}`);
-});
+const startServer = async () => {
+  await testDbConnection();
+
+  app.listen(PORT, () => {
+    console.log(`La Villa API running on port ${PORT}`);
+  });
+};
+
+void startServer();
